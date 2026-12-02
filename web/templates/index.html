@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Upload an image and estimate whether it is AI-generated or real using local deepfake detection models.">
+  <title>Authenticity Check</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Fraunces:opsz,wght@9..144,600;9..144,700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css">
+  <script>
+    window.APP_CONFIG = {
+      defaultModelId: {{ default_model.id | tojson }},
+      threshold: {{ threshold | tojson }},
+      uncertainLow: {{ uncertain_low | tojson }},
+      uncertainHigh: {{ uncertain_high | tojson }},
+      maxUploadMb: {{ max_upload_mb | tojson }},
+    };
+  </script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <div class="page-bg" aria-hidden="true">
+    <div class="bg-orb orb-a"></div>
+    <div class="bg-orb orb-b"></div>
+    <div class="bg-grid"></div>
+  </div>
+
+  <main class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3l7 3v5c0 5-3 7.5-7 10-4-2.5-7-5-7-10V6l7-3z"/>
+            <path d="M9 12l2 2 4-4"/>
+          </svg>
+        </div>
+        <div>
+          <p class="brand-name">Authenticity Check</p>
+          <p class="brand-sub">Deepfake image inspection</p>
+        </div>
+      </div>
+      <div class="topbar-meta">
+        <span class="meta-pill"><span class="dot"></span>Local inference</span>
+        <span class="meta-pill subtle">{{ device | upper }}</span>
+      </div>
+    </header>
+
+    <section class="workspace">
+      <div class="panel upload-panel">
+        <div class="panel-head">
+          <div>
+            <p class="eyebrow">Image upload</p>
+            <h1>Check whether an image looks real or AI-generated.</h1>
+            <p class="lede">Upload a photo, choose a model, and get probabilities, confidence, and inference latency. Results are estimates, not proof.</p>
+          </div>
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="modelSelect">Model / version</label>
+          <div class="select-wrap">
+            <select id="modelSelect" class="model-select">
+              {% for model in models %}
+              <option value="{{ model.id }}" {% if model.id == default_model.id %}selected{% endif %}>
+                {{ model.name }}{% if model.recommended %} (Recommended){% endif %}
+              </option>
+              {% endfor %}
+            </select>
+            <svg class="select-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+          </div>
+          <p class="field-help" id="modelScope">{{ default_model.scope }}</p>
+        </div>
+
+        <label class="dropzone" id="dropzone" for="fileInput">
+          <input id="fileInput" type="file" accept=".jpg,.jpeg,.png,.webp,.bmp,image/jpeg,image/png,image/webp,image/bmp" hidden>
+          <div class="dropzone-idle" id="dropIdle">
+            <div class="upload-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <path d="M17 8l-5-5-5 5"/>
+                <path d="M12 3v12"/>
+              </svg>
+            </div>
+            <p class="drop-title">Drop your image here, or <span class="linkish">browse</span></p>
+            <p class="drop-sub">Supports {{ allowed_formats }} · Max {{ max_upload_mb }} MB</p>
+          </div>
+          <div class="dropzone-preview" id="dropPreview" hidden>
+            <img id="previewImage" class="preview-image" alt="Selected image preview">
+            <div class="preview-overlay">
+              <p id="previewName" class="preview-name"></p>
+              <p id="previewMeta" class="preview-meta"></p>
+            </div>
+            <button type="button" class="ghost-btn preview-change" id="changeImageBtn">Change image</button>
+          </div>
+          <div class="scan-bar" id="scanBar" aria-hidden="true"></div>
+        </label>
+
+        <div class="actions">
+          <button type="button" class="primary-btn" id="analyzeBtn" disabled>
+            <span class="btn-label">Analyze image</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+          </button>
+          <button type="button" class="secondary-btn" id="clearBtn">Clear</button>
+        </div>
+
+        <p class="status" id="status" aria-live="polite">Choose an image to begin.</p>
+
+        <div class="limit-grid" aria-label="Upload limits">
+          <div class="limit-item"><span class="limit-k">Formats</span><span class="limit-v">{{ allowed_formats }}</span></div>
+          <div class="limit-item"><span class="limit-k">Max size</span><span class="limit-v">{{ max_upload_mb }} MB</span></div>
+          <div class="limit-item"><span class="limit-k">Input</span><span class="limit-v">224 × 224</span></div>
+          <div class="limit-item"><span class="limit-k">Threshold</span><span class="limit-v">Fake ≥ 50%</span></div>
+        </div>
+      </div>
+
+      <div class="panel result-panel" id="resultPanel">
+        <div class="panel-head result-head">
+          <div>
+            <p class="eyebrow">Analysis</p>
+            <h2 id="resultTitle">No image analyzed yet</h2>
+          </div>
+          <span class="band-badge idle" id="bandBadge">Waiting</span>
+        </div>
+
+        <div class="empty-result" id="emptyResult">
+          <div class="empty-visual" aria-hidden="true">
+            <div class="empty-ring"></div>
+            <div class="empty-ring inner"></div>
+          </div>
+          <p>The verdict, confidence, probability split, and latency will appear here after you analyze an image.</p>
+        </div>
+
+        <div class="result-body" id="resultBody" hidden>
+          <div class="verdict-block">
+            <p class="verdict-label">Verdict</p>
+            <div class="verdict-row">
+              <p class="verdict-value" id="verdictValue">—</p>
+              <p class="confidence-value" id="confidenceValue">0%</p>
+            </div>
+            <p class="confidence-caption" id="confidenceCaption">confidence</p>
+          </div>
+
+          <div class="meter">
+            <div class="meter-labels"><span>Real</span><span>AI-generated</span></div>
+            <div class="meter-track" role="img" aria-label="Fake probability meter">
+              <div class="meter-fill" id="meterFill"></div>
+              <div class="meter-threshold" title="50% decision threshold"></div>
+              <div class="meter-uncertain" title="35%–65% uncertain band"></div>
+            </div>
+            <div class="meter-scale"><span>0%</span><span class="threshold-mark">50%</span><span>100%</span></div>
+          </div>
+
+          <div class="prob-grid">
+            <div class="prob-card fake">
+              <div class="prob-top"><span>AI-generated</span><span id="fakePct">0%</span></div>
+              <div class="bar"><div class="bar-fill fake" id="fakeBar"></div></div>
+            </div>
+            <div class="prob-card real">
+              <div class="prob-top"><span>Real</span><span id="realPct">0%</span></div>
+              <div class="bar"><div class="bar-fill real" id="realBar"></div></div>
+            </div>
+          </div>
+
+          <dl class="detail-grid">
+            <div class="detail"><dt>Model</dt><dd id="detailModel">—</dd></div>
+            <div class="detail"><dt>Version</dt><dd id="detailVersion">—</dd></div>
+            <div class="detail"><dt>Latency</dt><dd id="detailLatency">—</dd></div>
+            <div class="detail"><dt>Device</dt><dd id="detailDevice">—</dd></div>
+            <div class="detail"><dt>File</dt><dd id="detailFile">—</dd></div>
+            <div class="detail"><dt>Source size</dt><dd id="detailSize">—</dd></div>
+          </dl>
+
+          <div class="callout" id="uncertainCallout" hidden>
+            <strong>Uncertain result.</strong> The fake probability is close to the 50% decision line (35%–65%). Treat this as inconclusive.
+          </div>
+
+          <p class="disclaimer" id="disclaimer">
+            Model estimate for research/demo use. Performance can drop on out-of-domain images, unseen generators, heavy edits, or screenshots. Do not treat as forensic proof.
+          </p>
+        </div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
