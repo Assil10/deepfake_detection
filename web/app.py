@@ -158,6 +158,7 @@ def models():
     }
 
 
+@app.get("/health", include_in_schema=False)
 @app.get("/api/health")
 def health():
     default_model = get_model_entry(None)
